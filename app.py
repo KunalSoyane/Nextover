@@ -3,6 +3,7 @@ import numpy as np
 import requests
 import streamlit as st
 import core
+import paste
 
 st.set_page_config(page_title="NextOver", page_icon="🏏")
 
@@ -50,7 +51,54 @@ def show(innings, done, runs, wkts, target, venue, r1=None, w1=None, r3=None, w3
     b.metric("80% range (approx.)", f"{p['lo']:.0f}–{p['hi']:.0f}")
     c.metric("Wicket chance", f"{p['wicket']:.0%}")
 
-tab_live, tab_manual = st.tabs(["Live", "Manual"])
+tab_paste, tab_live, tab_manual = st.tabs(["Paste", "Live", "Manual"])
+with tab_paste:
+    text = st.text_area("Paste the scoreboard text", height=200)
+    if text.strip():
+        d, k = paste.parse(text), str(hash(text))
+        st.caption("Check what was read and correct anything wrong.")
+        c1, c2, c3 = st.columns(3)
+        inn = c1.radio("Innings", [1, 2], index=d["innings"] - 1, key="i" + k, horizontal=True)
+        tgt = c2.number_input("Target", 0, 500, d["target"], key="t" + k) if inn == 2 else 0
+        venue_p = c3.text_input("Venue (optional)", key="v" + k)
+        runs_p = c1.number_input("Runs", 0, 500, d["runs"], key="r" + k)
+        wkts_p = c2.number_input("Wickets", 0, 10, min(d["wkts"], 10), key="w" + k)
+        overs_p = c3.number_input("Overs", 0.0, 20.0, min(d["overs"], 20.0), 0.1, key="o" + k)
+        done_p = math.ceil(overs_p)
+        if done_p >= 20 or wkts_p >= 10 or (tgt and runs_p >= tgt):
+            st.info("This innings is over, so there is nothing left to predict.")
+        else:
+            if overs_p != int(overs_p):
+                st.caption("Mid-over: forecasts start from the next full over.")
+            left = 20 - done_p
+            n = st.slider("Overs to predict", 1, left, min(5, left)) if left > 1 else 1
+            R, W = paste.simulate(models, par, venue_p, inn, done_p, runs_p, wkts_p,
+                                  tgt or None, d["history"])
+            i = min(n, R.shape[1]) - 1
+            def band(x):
+                lo, mid, hi = np.percentile(x, [10, 50, 90])
+                return f"{mid:.0f}", f"80% range {lo:.0f}–{hi:.0f}"
+            a, b, c = st.columns(3)
+            for col, label, x in ((a, f"Runs in next {n} overs", R[:, i] - runs_p),
+                                  (b, f"Wickets in next {n} overs", W[:, i] - wkts_p),
+                                  (c, "Final score", R[:, -1])):
+                mid, rng_text = band(x)
+                col.metric(label, mid)
+                col.caption(rng_text)
+            fell = W > wkts_p
+            first = np.where(fell.any(1), fell.argmax(1), -1)
+            odds = [(first == j).mean() for j in range(W.shape[1])]
+            st.subheader("Next wicket")
+            if max(odds):
+                best = int(np.argmax(odds))
+                st.write(f"Most likely in over {done_p + best + 1} ({odds[best]:.0%}). "
+                         f"No further wicket: {(first < 0).mean():.0%}.")
+                st.bar_chart({"Chance": {f"{done_p + j + 1:02d}": p for j, p in enumerate(odds)}})
+            if tgt:
+                st.metric("Chance of reaching the target", f"{(R[:, -1] >= tgt).mean():.0%}")
+            st.caption("Multi-over figures are simulations and have not been tested "
+                       "against real matches. Only the next-over model has.")
+
 with tab_live:
     key = secret("CRICAPI_KEY")
     matches = []
