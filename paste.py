@@ -24,11 +24,17 @@ def parse(text):
     if not scores:
         return out
     now = scores[0]
-    if len(scores) > 1:  # the finished first innings has more overs or is all out
-        a, b = scores[:2]
-        first_is_a = (a[2] >= 20 or a[1] >= 10) and not (b[2] >= 20 and a[2] < 20)
-        first, now = (a, b) if first_is_a else (b, a)
-        out.update(innings=2, target=first[0] + 1)
+    if len(scores) > 1:
+        x, y = scores[:2]
+        done = lambda t: t[2] >= 20 or t[1] >= 10
+        # an untouched 0/0 is a chase only if the other side has finished batting
+        unbatted = [t for t in (x, y) if t == (0, 0, 0.0)]
+        other = y if x == (0, 0, 0.0) else x
+        if unbatted and not done(other):
+            now = other
+        else:
+            first, now = (x, y) if (done(x), x[2]) >= (done(y), y[2]) else (y, x)
+            out.update(innings=2, target=first[0] + 1)
     out.update(runs=now[0], wkts=now[1], overs=now[2])
     for n in range(int(now[2]), 0, -1):  # completed overs, newest backwards
         if n not in overs or len(out["history"]) == 3:
