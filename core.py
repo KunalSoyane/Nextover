@@ -1,5 +1,5 @@
 """Data, features and models for next-over prediction (men's T20)."""
-import io, json, zipfile
+import io, json, time, zipfile
 from collections import defaultdict
 import numpy as np
 import pandas as pd
@@ -11,6 +11,9 @@ URLS = ["https://cricsheet.org/downloads/t20s_male_json.zip",
 FEATURES = ["innings", "over", "runs", "wkts", "crr", "r1", "w1", "r3", "w3",
             "need", "rrr", "par"]
 NOT_WICKETS = {"retired hurt", "retired not out"}
+
+def log(msg):
+    print(f"[nextover {time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 def venue_key(v):
     return (v or "").split(",")[0].strip().lower()
@@ -38,10 +41,12 @@ def slim(m):
 def download():
     matches = []
     for url in URLS:
+        log(f"downloading {url}")
         r = requests.get(url, timeout=120)
         r.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(r.content)) as z:
             matches += [slim(json.loads(z.read(n))) for n in z.namelist() if n.endswith(".json")]
+        log(f"parsed {len(matches)} matches")
     return matches
 
 class Par:
@@ -98,7 +103,7 @@ def build(matches):
 
 def _fit(X, y, **kw):
     p = dict(learning_rate=0.02, num_leaves=15, min_child_samples=200,
-             subsample=0.8, subsample_freq=1, verbosity=-1, seed=42, **kw)
+             subsample=0.8, subsample_freq=1, verbosity=-1, seed=42, num_threads=1, **kw)
     return lgb.train(p, lgb.Dataset(X, y), num_boost_round=400)
 
 def mask_momentum(df, frac=0.3):
@@ -110,22 +115,27 @@ def mask_momentum(df, frac=0.3):
 
 def _models(df):
     X = mask_momentum(df)[FEATURES]
+    log(f"training 4 models on {len(df)} overs")
     return dict(mean=_fit(X, df.y, objective="poisson"),
                 lo=_fit(X, df.y, objective="quantile", alpha=0.1),
                 hi=_fit(X, df.y, objective="quantile", alpha=0.9),
                 wkt=_fit(X, df.y_w, objective="binary"))
 
 def train(matches):
+    log("building features")
     df, par = build(matches)
+    log("testing against baseline")
     cut = str((pd.to_datetime(df.date.max()) - pd.DateOffset(months=12)).date())
     tr, te = df[df.date <= cut], df[df.date > cut]
-    pred = _models(tr)["mean"].predict(te[FEATURES])
+    pred = _fit(mask_momentum(tr)[FEATURES], tr.y, objective="poisson").predict(te[FEATURES])
     def score(p):
         e = te.y - p
         return dict(mae=float(e.abs().mean()), rmse=float(np.sqrt((e ** 2).mean())))
     metrics = dict(rows=len(df), test_rows=len(te), cut=cut,
                    model=score(pred), baseline=score(te.par))
-    return _models(df), par, metrics
+    models = _models(df)
+    log("ready")
+    return models, par, metrics
 
 def predict(models, row):
     X = pd.DataFrame([row])[FEATURES].astype(float)
