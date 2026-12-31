@@ -53,7 +53,9 @@ def show(innings, done, runs, wkts, target, venue, r1=None, w1=None, r3=None, w3
 
 tab_paste, tab_live, tab_manual = st.tabs(["Paste", "Live", "Manual"])
 with tab_paste:
-    text = st.text_area("Paste the scoreboard text", height=200)
+    with st.form("paste_form"):
+        text = st.text_area("Paste the scoreboard text", height=200)
+        st.form_submit_button("Predict", type="primary")
     if text.strip():
         d, k = paste.parse(text), str(hash(text))
         st.caption("Check what was read and correct anything wrong.")
@@ -63,10 +65,17 @@ with tab_paste:
         venue_p = c3.text_input("Venue (optional)", key="v" + k)
         runs_p = c1.number_input("Runs", 0, 500, d["runs"], key="r" + k)
         wkts_p = c2.number_input("Wickets", 0, 10, min(d["wkts"], 10), key="w" + k)
-        overs_p = c3.number_input("Overs", 0.0, 20.0, min(d["overs"], 20.0), 0.1, key="o" + k)
+        total = min(int(d["overs"]) * 6 + round(d["overs"] % 1 * 10), 120)  # in balls
+        o1, o2 = c3.columns(2)
+        full_p = o1.number_input("Overs", 0, 20, total // 6, key="o" + k)
+        ball_p = o2.number_input("Balls", 0, 5, total % 6, key="b" + k)
+        overs_p = full_p + ball_p / 10
         done_p = math.ceil(overs_p)
         if done_p >= 20 or wkts_p >= 10 or (tgt and runs_p >= tgt):
-            st.info("This innings is over, so there is nothing left to predict.")
+            if 19 < overs_p < 20 and wkts_p < 10 and not (tgt and runs_p >= tgt):
+                st.info("Final over in progress: there is no next over to predict.")
+            else:
+                st.info("This innings is over, so there is nothing left to predict.")
         else:
             if overs_p != int(overs_p):
                 st.caption("Mid-over: forecasts start from the next full over.")
